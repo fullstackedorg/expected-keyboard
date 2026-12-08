@@ -31,8 +31,9 @@ export const LAYOUT_QWERTY: KeyboardLayout = [
         { label: "⇧", tl: "⇪", type: "modifier", code: "Shift", width: 1.35 },
         { label: "z", shiftLabel: "Z" },
         { label: "x", shiftLabel: "X" },
-        { label: "c", tr: "<", bl: ".", shiftLabel: "C" },
-        { label: "v", tr: ">", bl: ",", shiftLabel: "V" },
+        // ↖ copy and paste, as ctrl-c and ctrl-v
+        { label: "c", tl: "Copy", tr: "<", bl: ".", shiftLabel: "C" },
+        { label: "v", tl: "Paste", tr: ">", bl: ",", shiftLabel: "V" },
         { label: "b", tr: "?", bl: "/", shiftLabel: "B" },
         { label: "n", tr: ":", bl: ";", shiftLabel: "N" },
         { label: "m", tr: '"', bl: "'", shiftLabel: "M" },

@@ -52,6 +52,25 @@ export interface KeyboardOptions {
     adjustPageScroll?: boolean;
     onInput?: (char: string) => void;
     onAction?: (action: string) => void;
+    /**
+     * Pasted text (v swiped toward ↖, ctrl+v), for a page that takes it itself rather than in a
+     * text field. When the clipboard can't be read, onAction gets "paste" instead.
+     */
+    onPaste?: (text: string) => void;
+    /**
+     * What Copy (c swiped toward ↖) copies, for a page with a selection of its own: the
+     * text field's selection otherwise. Nothing to copy: onAction gets "copy".
+     */
+    onCopy?: () => string | null | undefined;
+    /**
+     * The clipboard Copy, Paste and ctrl+c/ctrl+v use. Unless given: FullStacked's where the
+     * app has one (globalThis.fullstacked.clipboard: on iOS the app's own), else
+     * navigator.clipboard.
+     */
+    clipboard?: {
+        readText(): Promise<string>;
+        writeText(text: string): Promise<void>;
+    };
     onKey?: (keyDef: KeyDef, corner: string, char: string) => void;
     onVisibilityChange?: (visible: boolean) => void;
 }

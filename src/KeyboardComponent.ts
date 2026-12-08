@@ -7,6 +7,21 @@ import {
 } from "./types";
 import { LAYOUT_QWERTY } from "./layouts";
 
+/**
+ * Corners that act rather than type, drawn as icons: "Copy" (two sheets) and "Paste" (a
+ * clipboard). Swiped, they copy the selection or paste the clipboard (copy(), paste()).
+ */
+/** FullStacked's clipboard (globalThis.fullstacked.clipboard), set by its bridge where the app has one. */
+type HostClipboard = {
+    copy?: (text: string) => void;
+    paste?: () => string | Promise<string>;
+};
+
+const CORNER_ICONS: Record<string, string> = {
+    Copy: `<svg width="1em" height="1em" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.1" style="display:block"><rect x="3.2" y="3.2" width="6" height="6" rx="1"/><path d="M6.8 1.6V1.4A.9.9 0 0 0 5.9.5H1.4a.9.9 0 0 0-.9.9v4.5a.9.9 0 0 0 .9.9h.2"/></svg>`,
+    Paste: `<svg width="1em" height="1em" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.1" style="display:block"><rect x="1.2" y="1.6" width="7.6" height="7.9" rx="1"/><rect x="3.3" y="0.5" width="3.4" height="2" rx=".5" fill="currentColor"/></svg>`,
+};
+
 export function isApplePlatform(): boolean {
     try {
         if (
@@ -288,6 +303,45 @@ export class ExpectedKeyboard {
         });
     }
 
+    /**
+     * Copy (c swiped ↖): the page's selection (onCopy), else the text field's, the whole
+     * field when nothing in it is selected (as ctrl+c). Nothing to copy, or a clipboard
+     * that refuses it: onAction gets "copy".
+     */
+    public copy() {
+        const text = this.options.onCopy ? this.options.onCopy() ?? "" : this.fieldText();
+        const failed = (message: string) => {
+            this.flashCornerAction("Copy", message);
+            this.options.onAction?.("copy");
+        };
+        const clipboard = this.clipboard();
+        if (!text) return failed("Nothing to copy");
+        if (!clipboard) return failed("No clipboard");
+        clipboard.writeText(text).then(
+            () => this.flashCornerAction("Copy", "Copied"),
+            () => failed("Not copied")
+        );
+    }
+
+    /** The text field's selection, or all of it with nothing selected. */
+    private fieldText() {
+        const target = this.getTargetElement();
+        if (!target || !("value" in target) || target.classList.contains("xterm-helper-textarea")) return "";
+        const start = target.selectionStart ?? 0;
+        const end = target.selectionEnd ?? 0;
+        return start !== end ? target.value.slice(start, end) : target.value;
+    }
+
+    /** A word over the key whose corner holds the action, for a moment ("Copied"). */
+    private flashCornerAction(action: string, text: string) {
+        const corner = this.keyboardWrapper.querySelector<HTMLElement>(`[data-corner-action="${action}"]`);
+        const key = corner?.closest("button");
+        if (!key) return;
+        const rect = key.getBoundingClientRect();
+        this.showGestureBubble(rect.left + rect.width / 2, rect.top, text);
+        setTimeout(() => this.hideGestureBubble(), 900);
+    }
+
     public handleNavAction(action: string) {
         if (action === "esc") {
             this.executeEscAction();
@@ -305,7 +359,48 @@ export class ExpectedKeyboard {
             this.moveCursorToBoundary("home");
         } else if (action === "end") {
             this.moveCursorToBoundary("end");
+        } else if (action === "paste") {
+            this.paste();
         }
+    }
+
+    /**
+     * The clipboard's text: to onPaste when the page takes it, else into the text field.
+     * Where it can't be read (no permission, not a secure page), onAction gets "paste".
+     */
+    public paste() {
+        const blocked = () => {
+            this.flashCornerAction("Paste", "Can't paste");
+            this.options.onAction?.("paste");
+        };
+        const clipboard = this.clipboard();
+        if (!clipboard) return blocked();
+        clipboard.readText().then(
+            (clip) => {
+                if (!clip) return;
+                if (this.options.onPaste) this.options.onPaste(clip);
+                else this.insertText(clip);
+            },
+            blocked
+        );
+    }
+
+    /**
+     * The clipboard: the option, else FullStacked's where the app has one (on iOS the
+     * app's own, which a web view's navigator.clipboard can't reach), else the page's.
+     */
+    private clipboard(): KeyboardOptions["clipboard"] | null {
+        if (this.options.clipboard) return this.options.clipboard;
+        const host = (globalThis as { fullstacked?: { clipboard?: HostClipboard } }).fullstacked?.clipboard;
+        if (host?.copy && host?.paste) {
+            const { copy, paste } = host;
+            return {
+                readText: async () => paste(),
+                writeText: async (text: string) => copy(text),
+            };
+        }
+        // missing on a page that isn't secure (http other than localhost)
+        return (navigator.clipboard as Clipboard | undefined) ?? null;
     }
 
     // --- Show & Hide Animation Control ---
@@ -853,7 +948,15 @@ export class ExpectedKeyboard {
                 transition: color 0.1s, transform 0.1s;
                 ${style}
               `;
-                            cornerEl.textContent = val;
+                            const icon = CORNER_ICONS[val];
+                            if (icon) {
+                                // an action rather than a character: drawn, not written
+                                cornerEl.innerHTML = icon;
+                                cornerEl.style.fontSize = "10px";
+                                cornerEl.dataset.cornerAction = val;
+                            } else {
+                                cornerEl.textContent = val;
+                            }
                             btn.appendChild(cornerEl);
                         }
                     });
@@ -1262,6 +1365,16 @@ export class ExpectedKeyboard {
             return;
         }
 
+        if (targetValue === "Copy") {
+            this.copy();
+            return;
+        }
+
+        if (targetValue === "Paste") {
+            this.paste();
+            return;
+        }
+
         if (keyDef.type === "esc" || targetValue === "Esc") {
             this.executeEscAction();
             return;
@@ -1419,22 +1532,10 @@ export class ExpectedKeyboard {
         const lower = keyChar.toLowerCase();
 
         if (lower === "c") {
-            const target = this.getTargetElement();
-            let textToCopy = "";
-            if (
-                target &&
-                "value" in target &&
-                !target.classList.contains("xterm-helper-textarea")
-            ) {
-                const start = target.selectionStart ?? 0;
-                const end = target.selectionEnd ?? 0;
-                textToCopy =
-                    start !== end
-                        ? target.value.slice(start, end)
-                        : target.value;
-            }
-            if (navigator.clipboard && textToCopy) {
-                navigator.clipboard.writeText(textToCopy);
+            const textToCopy = this.fieldText();
+            const clipboard = this.clipboard();
+            if (clipboard && textToCopy) {
+                clipboard.writeText(textToCopy).catch(() => {});
             }
             if (this.options.onAction) {
                 this.options.onAction("ctrl+c");
@@ -1443,11 +1544,7 @@ export class ExpectedKeyboard {
             this.updateKeyboardVisuals();
             return true;
         } else if (lower === "v") {
-            if (navigator.clipboard) {
-                navigator.clipboard.readText().then((clip) => {
-                    if (clip) this.insertText(clip);
-                });
-            }
+            this.paste();
             if (this.ctrlState === "LATCHED") this.ctrlState = "OFF";
             this.updateKeyboardVisuals();
             return true;
